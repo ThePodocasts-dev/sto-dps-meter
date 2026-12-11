@@ -1,0 +1,17 @@
+{
+  "log_path": "",
+  "sto_live_path": "",
+  "port": 8765,
+  "idle_reset_seconds": 20,
+  "spike_window_seconds": 5,
+  "player_handle": "",
+  "player_character": "",
+  "open_browser": false,
+  "float_window": true,
+  "float_x": 40,
+  "float_y": 80,
+  "float_w": 258,
+  "float_h": 198,
+  "auto_combatlog": false,
+  "float_faded": false
+}

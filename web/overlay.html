@@ -1,0 +1,495 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>STO Solo DPS</title>
+  <style>
+    :root {
+      --amber: #f0a830;
+      --amber-dim: #c48420;
+      --cyan: #7ec8d8;
+      --ink: rgba(8, 10, 14, 0.72);
+      --line: rgba(240, 168, 48, 0.4);
+      --muted: rgba(220, 230, 240, 0.65);
+      --idle: rgba(220, 230, 240, 0.35);
+      --spike: #ffd56a;
+      --peak: #fff3c4;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    html, body {
+      background: transparent;
+      overflow: hidden;
+      font-family: "Segoe UI", "Eurostile", "Trebuchet MS", sans-serif;
+      color: #f4f1ea;
+      width: 100%;
+      height: 100%;
+      user-select: none;
+    }
+
+    /* Full transparent stage — drag the chip anywhere inside OBS canvas */
+    .stage {
+      position: fixed;
+      inset: 0;
+      background: transparent;
+    }
+
+    .meter {
+      position: absolute;
+      left: 12px;
+      top: 12px;
+      width: 210px;
+      padding: 8px 10px 7px;
+      border: 1px solid var(--line);
+      border-left: 3px solid var(--amber);
+      background: var(--ink);
+      backdrop-filter: blur(5px);
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4);
+      cursor: grab;
+      touch-action: none;
+    }
+
+    .meter.dragging {
+      cursor: grabbing;
+      opacity: 0.95;
+      z-index: 10;
+    }
+
+    .meter.active { border-left-color: var(--spike); }
+    .meter.idle .peak-value,
+    .meter.idle .live-value { color: var(--idle); }
+
+    .drag-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 6px;
+      margin-bottom: 3px;
+      padding-bottom: 3px;
+      border-bottom: 1px solid rgba(240, 168, 48, 0.12);
+    }
+
+    .drag-hint {
+      font-size: 8px;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: var(--amber);
+      font-weight: 700;
+    }
+
+    .lock-btn {
+      border: 1px solid rgba(240, 168, 48, 0.35);
+      background: rgba(0, 0, 0, 0.25);
+      color: var(--muted);
+      font-size: 8px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      padding: 2px 5px;
+      cursor: pointer;
+      font-family: inherit;
+    }
+
+    .lock-btn.on {
+      color: var(--amber);
+      border-color: var(--amber);
+    }
+
+    .meter.locked { cursor: default; }
+    .meter.locked .drag-hint { color: var(--muted); }
+
+    .top {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 6px;
+      margin-bottom: 2px;
+    }
+
+    .label {
+      font-size: 8px;
+      letter-spacing: 0.16em;
+      text-transform: uppercase;
+      color: var(--amber);
+      font-weight: 700;
+    }
+
+    .status {
+      font-size: 8px;
+      color: var(--muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 120px;
+    }
+
+    .peak-block {
+      margin-bottom: 4px;
+      padding-bottom: 5px;
+      border-bottom: 1px solid rgba(240, 168, 48, 0.2);
+    }
+
+    .peak-kicker,
+    .live-kicker {
+      font-size: 7px;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      font-weight: 700;
+      margin-bottom: 1px;
+    }
+
+    .peak-kicker { color: var(--cyan); }
+    .live-kicker { color: var(--amber-dim); }
+
+    .peak-row,
+    .live-row {
+      display: flex;
+      align-items: baseline;
+      gap: 4px;
+      line-height: 1;
+    }
+
+    .peak-value {
+      font-size: 28px;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      color: var(--peak);
+      font-variant-numeric: tabular-nums;
+      text-shadow: 0 1px 8px rgba(0, 0, 0, 0.5);
+    }
+
+    .peak-unit,
+    .live-unit {
+      font-size: 8px;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      font-weight: 700;
+      color: var(--amber-dim);
+      padding-bottom: 3px;
+    }
+
+    .live-unit { color: var(--muted); padding-bottom: 1px; }
+
+    .meter.new-peak .peak-value {
+      animation: peak-strobe 0.85s ease-in-out 3;
+    }
+
+    .meter.new-peak {
+      border-color: rgba(255, 213, 106, 0.85);
+      box-shadow:
+        0 0 0 1px rgba(255, 213, 106, 0.3),
+        0 0 16px rgba(240, 168, 48, 0.4),
+        0 4px 14px rgba(0, 0, 0, 0.4);
+      animation: frame-strobe 0.85s ease-in-out 3;
+    }
+
+    @keyframes peak-strobe {
+      0%, 100% {
+        color: var(--peak);
+        text-shadow: 0 1px 8px rgba(0, 0, 0, 0.5);
+        transform: scale(1);
+      }
+      30% {
+        color: #fff;
+        text-shadow: 0 0 6px #ffd56a, 0 0 14px #f0a830;
+        transform: scale(1.08);
+      }
+      60% {
+        color: #ffcc55;
+        text-shadow: 0 0 10px #f0a830;
+        transform: scale(1.03);
+      }
+    }
+
+    @keyframes frame-strobe {
+      0%, 100% { border-left-color: var(--spike); }
+      50% { border-left-color: #fff; }
+    }
+
+    .meter.active:not(.new-peak) .peak-value {
+      animation: peak-breathe 2.4s ease-in-out infinite;
+    }
+
+    @keyframes peak-breathe {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.8; }
+    }
+
+    .live-block { margin-bottom: 4px; }
+
+    .live-value {
+      font-size: 18px;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+      color: #fff8e8;
+      font-variant-numeric: tabular-nums;
+      text-shadow: 0 1px 6px rgba(0, 0, 0, 0.45);
+    }
+
+    .meter.climbing .live-value { color: var(--spike); }
+
+    .meta {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 4px;
+      border-top: 1px solid rgba(240, 168, 48, 0.15);
+      padding-top: 4px;
+    }
+
+    .stat .k {
+      display: block;
+      font-size: 7px;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: var(--cyan);
+      margin-bottom: 1px;
+    }
+
+    .stat .v {
+      font-size: 11px;
+      font-weight: 650;
+      font-variant-numeric: tabular-nums;
+      color: #f4f1ea;
+    }
+
+    .player {
+      margin-top: 4px;
+      font-size: 8px;
+      color: var(--muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .hint {
+      position: fixed;
+      left: 8px;
+      bottom: 6px;
+      font-size: 10px;
+      color: rgba(255,255,255,0.3);
+      display: none;
+      pointer-events: none;
+    }
+
+    body.show-chrome .hint { display: block; }
+  </style>
+</head>
+<body>
+  <div class="stage" id="stage">
+    <div class="meter idle" id="meter">
+      <div class="drag-bar">
+        <div class="drag-hint" id="dragHint">Drag me</div>
+        <button type="button" class="lock-btn" id="lockBtn" title="Lock position">Lock</button>
+      </div>
+
+      <div class="top">
+        <div class="label">Solo</div>
+        <div class="status" id="status">waiting…</div>
+      </div>
+
+      <div class="peak-block">
+        <div class="peak-kicker">Best</div>
+        <div class="peak-row">
+          <div class="peak-value" id="peak">—</div>
+          <div class="peak-unit">dps</div>
+        </div>
+      </div>
+
+    <div class="live-block">
+      <div class="live-kicker">Live · 5s</div>
+      <div class="live-row">
+        <div class="live-value" id="dps">—</div>
+        <div class="live-unit">now</div>
+      </div>
+    </div>
+
+    <div class="live-block">
+      <div class="live-kicker">Sustained</div>
+      <div class="live-row">
+        <div class="live-value" id="sustained" style="font-size:18px;color:#d8ffe3">—</div>
+      </div>
+    </div>
+
+    <div class="live-block">
+      <div class="live-kicker">Top</div>
+      <div class="live-row">
+        <div class="live-value" id="top" style="font-size:12px">—</div>
+      </div>
+    </div>
+
+    <div class="meta">
+      <div class="stat">
+        <span class="k">Run</span>
+        <span class="v" id="runtime">0:00</span>
+      </div>
+      <div class="stat">
+        <span class="k">Fight</span>
+        <span class="v" id="fight">—</span>
+      </div>
+    </div>
+      <div class="player" id="player"></div>
+    </div>
+  </div>
+  <div class="hint">OBS: set Browser to your canvas size (e.g. 1920×1080), then drag the box. Lock when placed.</div>
+
+  <script>
+    const meter = document.getElementById("meter");
+    const stage = document.getElementById("stage");
+    const lockBtn = document.getElementById("lockBtn");
+    const dragHint = document.getElementById("dragHint");
+    const el = (id) => document.getElementById(id);
+
+    const POS_KEY = "stoMeterPos";
+    const LOCK_KEY = "stoMeterLocked";
+
+    let bestSeen = 0;
+    let lastLive = 0;
+    let strobeTimer = null;
+    let locked = localStorage.getItem(LOCK_KEY) === "1";
+    let dragging = false;
+    let dragOffsetX = 0;
+    let dragOffsetY = 0;
+
+    function clamp(n, min, max) {
+      return Math.max(min, Math.min(max, n));
+    }
+
+    function applyPos(x, y) {
+      const maxX = Math.max(0, window.innerWidth - meter.offsetWidth);
+      const maxY = Math.max(0, window.innerHeight - meter.offsetHeight);
+      const left = clamp(x, 0, maxX);
+      const top = clamp(y, 0, maxY);
+      meter.style.left = left + "px";
+      meter.style.top = top + "px";
+      return { left, top };
+    }
+
+    function savePos() {
+      const left = parseFloat(meter.style.left) || 0;
+      const top = parseFloat(meter.style.top) || 0;
+      localStorage.setItem(POS_KEY, JSON.stringify({ left, top }));
+    }
+
+    function restorePos() {
+      try {
+        const raw = localStorage.getItem(POS_KEY);
+        if (!raw) return;
+        const { left, top } = JSON.parse(raw);
+        applyPos(left, top);
+      } catch (_) {}
+    }
+
+    function setLocked(next) {
+      locked = next;
+      meter.classList.toggle("locked", locked);
+      lockBtn.classList.toggle("on", locked);
+      lockBtn.textContent = locked ? "Locked" : "Lock";
+      dragHint.textContent = locked ? "Locked" : "Drag me";
+      localStorage.setItem(LOCK_KEY, locked ? "1" : "0");
+    }
+
+    lockBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      setLocked(!locked);
+    });
+
+    meter.addEventListener("pointerdown", (e) => {
+      if (locked) return;
+      if (e.target === lockBtn || lockBtn.contains(e.target)) return;
+      dragging = true;
+      meter.classList.add("dragging");
+      meter.setPointerCapture(e.pointerId);
+      const rect = meter.getBoundingClientRect();
+      dragOffsetX = e.clientX - rect.left;
+      dragOffsetY = e.clientY - rect.top;
+    });
+
+    meter.addEventListener("pointermove", (e) => {
+      if (!dragging) return;
+      applyPos(e.clientX - dragOffsetX, e.clientY - dragOffsetY);
+    });
+
+    function endDrag(e) {
+      if (!dragging) return;
+      dragging = false;
+      meter.classList.remove("dragging");
+      try { meter.releasePointerCapture(e.pointerId); } catch (_) {}
+      savePos();
+    }
+
+    meter.addEventListener("pointerup", endDrag);
+    meter.addEventListener("pointercancel", endDrag);
+
+    window.addEventListener("resize", () => {
+      const left = parseFloat(meter.style.left) || 0;
+      const top = parseFloat(meter.style.top) || 0;
+      applyPos(left, top);
+      savePos();
+    });
+
+    function celebratePeak() {
+      meter.classList.remove("new-peak");
+      void meter.offsetWidth;
+      meter.classList.add("new-peak");
+      clearTimeout(strobeTimer);
+      strobeTimer = setTimeout(() => meter.classList.remove("new-peak"), 2600);
+    }
+
+    async function poll() {
+      try {
+        const res = await fetch("/api/stats", { cache: "no-store" });
+        const data = await res.json();
+        const peak = Number(data.peak_dps) || 0;
+        const live = Number(data.dps) || 0;
+
+        el("peak").textContent = data.peak_text;
+        el("dps").textContent = data.dps_text;
+        el("sustained").textContent = data.sustained_text || "—";
+        el("fight").textContent = data.fight_text;
+        el("runtime").textContent = data.sustained_time_text || "0:00";
+        const topName = data.top_ability_text || "—";
+        const topDmg = data.top_ability_dmg_text || "";
+        el("top").textContent = topName === "—" ? "—" : `${topName} · ${topDmg}`;
+        el("status").textContent = data.active ? "in combat" : "waiting…";
+        el("player").textContent = data.player || "";
+        if (data.spike_window) {
+          document.querySelector(".live-kicker").textContent =
+            `Live · ${Math.round(data.spike_window)}s`;
+        }
+
+        meter.classList.toggle("active", !!data.active);
+        meter.classList.toggle("idle", !data.active);
+        meter.classList.toggle("climbing", data.active && live > lastLive + 2500);
+
+        if (data.active && peak > 0 && peak > bestSeen + 1) {
+          bestSeen = peak;
+          celebratePeak();
+        }
+        if (!data.active && peak === 0) bestSeen = 0;
+
+        lastLive = live;
+      } catch (_) {
+        el("status").textContent = "offline";
+        meter.classList.add("idle");
+        meter.classList.remove("active", "new-peak", "climbing");
+      }
+    }
+
+    document.addEventListener("keydown", async (e) => {
+      if (e.key === "r" || e.key === "R") {
+        bestSeen = 0;
+        await fetch("/api/reset", { method: "POST" });
+        poll();
+      }
+      if (e.key === "l" || e.key === "L") setLocked(!locked);
+    });
+
+    if (!window.obsstudio) document.body.classList.add("show-chrome");
+    restorePos();
+    setLocked(locked);
+    poll();
+    setInterval(poll, 200);
+  </script>
+</body>
+</html>

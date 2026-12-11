@@ -1,0 +1,10 @@
+__pycache__/
+*.py[cod]
+build/
+dist/
+*.spec
+config.json
+combatlog_on.txt
+.env
+*.env.local
+.buildenv/
