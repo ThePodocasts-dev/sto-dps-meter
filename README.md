@@ -37,7 +37,9 @@ Also set STO to **Borderless Window** (Settings → Graphics). Overlays can't dr
 | **TOP** | Your highest damage source (an ability, or `pet · ability`) |
 | Footer | Run timer and your captain name |
 
-Buttons: **RESET** wipes the run · **LOG** opens the ranked post-fight breakdown (damage, **DPS**, share, hits, average, crit) with a Copy button · **FADE** makes it see-through · **LOCK** freezes its position · drag it anywhere · **Esc** quits.
+Buttons: **RESET** wipes the run · **LOG** opens the post-fight breakdown · **FADE** makes it see-through · **LOCK** freezes its position · drag it anywhere · **Esc** quits.
+
+**LOG** starts as **BIG DOGS**: each craft totaled, so a drone ship or hangar pet is one number — its weapons, torpedoes, and procs (including Hellbore) rolled together. Click a craft to open the pieces that made that number. Click again to close. **Copy** pastes the craft totals and the pieces under each one.
 
 ## Using it in OBS
 

@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import urlparse
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 
 if getattr(sys, "frozen", False):
     # Packaged .exe: config lives next to the exe, overlay page is bundled inside it.
@@ -636,6 +636,85 @@ def parse_timestamp(raw: str) -> float | None:
         return None
 
 
+YOUR_SHIP = "Your ship"
+BIG_DOG_LIMIT = 10
+
+
+def compiled_source_name(label: str) -> str:
+    """
+    Roll an individual LOG label up to the craft that dealt it.
+    Pets already show as 'Craft · ability' (hellbore procs included).
+    Ship weapons and ship procs have no craft prefix — those are Your ship.
+    """
+    text = (label or "").strip() or "Unknown"
+    if " · " in text:
+        head = text.split(" · ", 1)[0].strip()
+        if head:
+            return head
+    return YOUR_SHIP
+
+
+def _ranked_rows(
+    stats: dict[str, dict[str, float]],
+    total: float,
+    run_time: float,
+) -> list[dict[str, Any]]:
+    ranked = sorted(stats.items(), key=lambda item: float(item[1].get("damage") or 0), reverse=True)
+    rows: list[dict[str, Any]] = []
+    for i, (name, bucket) in enumerate(ranked, start=1):
+        dmg = float(bucket.get("damage") or 0)
+        hits = int(bucket.get("hits") or 0)
+        crits = int(bucket.get("crits") or 0)
+        pct = (100.0 * dmg / total) if total > 0 else 0.0
+        avg = (dmg / hits) if hits > 0 else 0.0
+        crit_pct = (100.0 * crits / hits) if hits > 0 else 0.0
+        source_dps = (dmg / run_time) if run_time > 0 else 0.0
+        rows.append(
+            {
+                "rank": i,
+                "name": name,
+                "damage": dmg,
+                "dps": source_dps,
+                "pct": pct,
+                "hits": hits,
+                "avg": avg,
+                "crit_pct": crit_pct,
+                "bar": int(round(pct / 2.5)),
+            }
+        )
+    return rows
+
+
+def compile_big_dogs(
+    stats: dict[str, dict[str, float]],
+    total: float,
+    run_time: float,
+    limit: int | None = BIG_DOG_LIMIT,
+) -> list[dict[str, Any]]:
+    """Compiled crafts: every ability and proc that craft dealt, totaled."""
+    bags: dict[str, dict[str, float]] = {}
+    for name, bucket in stats.items():
+        group = compiled_source_name(name)
+        bag = bags.setdefault(group, {"damage": 0.0, "hits": 0.0, "crits": 0.0})
+        bag["damage"] += float(bucket.get("damage") or 0)
+        bag["hits"] += float(bucket.get("hits") or 0)
+        bag["crits"] += float(bucket.get("crits") or 0)
+    rows = _ranked_rows(bags, total, run_time)
+    if limit is None:
+        return rows
+    return rows[: max(1, int(limit))]
+
+
+def ability_piece_name(label: str) -> str:
+    """Child row under a craft: just the ability or proc, not the craft name again."""
+    text = (label or "").strip() or "Unknown"
+    if " · " in text:
+        tail = text.split(" · ", 1)[1].strip()
+        if tail:
+            return tail
+    return text
+
+
 def format_dps(value: float) -> str:
     if value >= 1_000_000:
         return f"{value / 1_000_000:.2f}M"
@@ -892,6 +971,7 @@ class CombatState:
                 "empty": True,
                 "message": msg,
                 "summary": {},
+                "big_dogs": [],
                 "rows": [],
                 "copy_text": msg,
             }
@@ -901,29 +981,20 @@ class CombatState:
         run_time = float(meta.get("sustained_time") or 0)
         if run_time <= 0 and float(meta.get("sustained_dps") or 0) > 0 and total > 0:
             run_time = total / float(meta.get("sustained_dps") or 1)
-        ranked = sorted(stats.items(), key=lambda item: float(item[1].get("damage") or 0), reverse=True)
-        rows: list[dict[str, Any]] = []
-        for i, (name, bucket) in enumerate(ranked, start=1):
-            dmg = float(bucket.get("damage") or 0)
-            hits = int(bucket.get("hits") or 0)
-            crits = int(bucket.get("crits") or 0)
-            pct = (100.0 * dmg / total) if total > 0 else 0.0
-            avg = (dmg / hits) if hits > 0 else 0.0
-            crit_pct = (100.0 * crits / hits) if hits > 0 else 0.0
-            source_dps = (dmg / run_time) if run_time > 0 else 0.0
-            rows.append(
-                {
-                    "rank": i,
-                    "name": name,
-                    "damage": dmg,
-                    "dps": source_dps,
-                    "pct": pct,
-                    "hits": hits,
-                    "avg": avg,
-                    "crit_pct": crit_pct,
-                    "bar": int(round(pct / 2.5)),  # 0-40 chars
-                }
-            )
+        rows = _ranked_rows(stats, total, run_time)
+        # Every craft, ranked. The clean view is the collapsed list; click opens the pieces.
+        big_dogs = compile_big_dogs(stats, total, run_time, limit=None)
+        for dog in big_dogs:
+            kids: list[dict[str, Any]] = []
+            for row in rows:
+                if compiled_source_name(str(row.get("name") or "")) != dog["name"]:
+                    continue
+                child = dict(row)
+                child["name"] = ability_piece_name(str(row.get("name") or ""))
+                kids.append(child)
+            for i, child in enumerate(kids, start=1):
+                child["rank"] = i
+            dog["children"] = kids
 
         summary = {
             "total_damage": total,
@@ -939,6 +1010,20 @@ class CombatState:
             "label": str(meta.get("label") or ""),
         }
 
+        header = (
+            f"{'#':<3} {'Damage Source':<34} {'Damage':>10} {'DPS':>10} "
+            f"{'%':>7} {'Hits':>7} {'Avg':>9} {'Crit%':>7}"
+        )
+
+        def _copy_row(row: dict[str, Any]) -> str:
+            short = row["name"] if len(row["name"]) <= 34 else row["name"][:33] + "…"
+            dps_text = format_dps(row["dps"]) if row["dps"] > 0 else "—"
+            return (
+                f"{row['rank']:<3} {short:<34} {format_dps(row['damage']):>10} "
+                f"{dps_text:>10} {row['pct']:6.1f}% {row['hits']:7d} "
+                f"{format_dps(row['avg']):>9} {row['crit_pct']:6.1f}%"
+            )
+
         copy_lines = [
             f"Carrier Command · {summary['player'] or 'captain'}",
             title,
@@ -949,22 +1034,23 @@ class CombatState:
                 f"{summary['hits']} hits  ·  {summary['sources']} sources"
             ),
             "",
-            (
-                f"{'#':<3} {'Damage Source':<34} {'Damage':>10} {'DPS':>10} "
-                f"{'%':>7} {'Hits':>7} {'Avg':>9} {'Crit%':>7}"
-            ),
+            "BIG DOGS — compiled crafts. Pieces under each craft are its abilities and procs.",
+            header,
         ]
-        for row in rows:
-            short = row["name"] if len(row["name"]) <= 34 else row["name"][:33] + "…"
-            dps_text = format_dps(row["dps"]) if row["dps"] > 0 else "—"
-            copy_lines.append(
-                f"{row['rank']:<3} {short:<34} {format_dps(row['damage']):>10} "
-                f"{dps_text:>10} {row['pct']:6.1f}% {row['hits']:7d} "
-                f"{format_dps(row['avg']):>9} {row['crit_pct']:6.1f}%"
-            )
+        for row in big_dogs:
+            copy_lines.append(_copy_row(row))
+            for child in row.get("children") or []:
+                short = child["name"] if len(child["name"]) <= 42 else child["name"][:41] + "…"
+                dps_text = format_dps(child["dps"]) if child["dps"] > 0 else "—"
+                copy_lines.append(
+                    f"    {short:<42} {format_dps(child['damage']):>10} "
+                    f"{dps_text:>10} {child['pct']:6.1f}% {child['hits']:7d} "
+                    f"{format_dps(child['avg']):>9} {child['crit_pct']:6.1f}%"
+                )
         copy_lines.append("")
         copy_lines.append(
-            "Ranked by total damage · DPS = source damage ÷ run clock · solo captain only"
+            "Each craft total is the sum of the pieces under it · "
+            "DPS = damage ÷ run clock · solo captain only"
         )
 
         return {
@@ -972,6 +1058,7 @@ class CombatState:
             "empty": False,
             "message": "",
             "summary": summary,
+            "big_dogs": big_dogs,
             "rows": rows,
             "copy_text": "\n".join(copy_lines),
         }
@@ -1618,8 +1705,8 @@ def run_float_window(state: CombatState, cfg: dict[str, Any], on_close: Callable
         win.title("Carrier Command · Post-mortem")
         win.configure(bg=SOLID)
         win.attributes("-topmost", True)
-        win.geometry("860x520")
-        win.minsize(720, 400)
+        win.geometry("900x780")
+        win.minsize(760, 620)
 
         title_lbl = tk.Label(
             win, text="", fg="#f0a830", bg=SOLID,
@@ -1666,17 +1753,20 @@ def run_float_window(state: CombatState, cfg: dict[str, Any], on_close: Callable
             foreground=[("selected", "#ffffff")],
         )
 
+        # Pin the button row to the bottom first so the table cannot shove Copy off the window.
+        bar = tk.Frame(win, bg=SOLID)
+        bar.pack(side="bottom", fill="x", padx=14, pady=(0, 12))
+
+        status_lbl = tk.Label(
+            win, text="", fg="#9aa3ad", bg=SOLID,
+            font=("Segoe UI", 8), anchor="w",
+        )
+        status_lbl.pack(side="bottom", fill="x", padx=14, pady=(0, 4))
+
         body = tk.Frame(win, bg=SOLID)
         body.pack(fill="both", expand=True, padx=14, pady=(0, 6))
 
         cols = ("rank", "source", "damage", "dps", "pct", "hits", "avg", "crit", "share")
-        tree = ttk.Treeview(
-            body,
-            columns=cols,
-            show="headings",
-            style="Post.Treeview",
-            selectmode="browse",
-        )
         headings = {
             "rank": ("#", 44, "center"),
             "source": ("Damage Source", 240, "w"),
@@ -1688,36 +1778,66 @@ def run_float_window(state: CombatState, cfg: dict[str, Any], on_close: Callable
             "crit": ("Crit %", 64, "e"),
             "share": ("Share", 110, "w"),
         }
-        for key, (label, width, anchor) in headings.items():
-            tree.heading(key, text=label)
-            tree.column(key, width=width, minwidth=40, anchor=anchor, stretch=(key == "source"))
 
-        yscroll = ttk.Scrollbar(body, orient="vertical", command=tree.yview)
-        tree.configure(yscrollcommand=yscroll.set)
-        tree.pack(side="left", fill="both", expand=True)
-        yscroll.pack(side="right", fill="y")
+        def make_tree(parent: Any, height: int, expand: bool) -> ttk.Treeview:
+            wrap = tk.Frame(parent, bg=SOLID)
+            wrap.pack(fill="both", expand=expand, pady=(0, 8))
+            view = ttk.Treeview(
+                wrap,
+                columns=cols,
+                show="tree headings",
+                style="Post.Treeview",
+                selectmode="browse",
+                height=height,
+            )
+            view.heading("#0", text="")
+            view.column("#0", width=28, minwidth=22, stretch=False, anchor="center")
+            for key, (label, width, anchor) in headings.items():
+                view.heading(key, text=label)
+                view.column(key, width=width, minwidth=40, anchor=anchor, stretch=(key == "source"))
+            scroll = ttk.Scrollbar(wrap, orient="vertical", command=view.yview)
+            view.configure(yscrollcommand=scroll.set)
+            view.pack(side="left", fill="both", expand=True)
+            scroll.pack(side="right", fill="y")
+            view.tag_configure("odd", background="#12151c")
+            view.tag_configure("even", background="#171b24")
+            view.tag_configure("top1", foreground="#ffd56a")
+            view.tag_configure("top2", foreground="#d7dee8")
+            view.tag_configure("top3", foreground="#d4a574")
+            view.tag_configure("child", foreground="#b7c2ce")
+            return view
 
-        tree.tag_configure("odd", background="#12151c")
-        tree.tag_configure("even", background="#171b24")
-        tree.tag_configure("top1", foreground="#ffd56a")
-        tree.tag_configure("top2", foreground="#d7dee8")
-        tree.tag_configure("top3", foreground="#d4a574")
-
-        status_lbl = tk.Label(
-            win, text="", fg="#9aa3ad", bg=SOLID,
-            font=("Segoe UI", 8), anchor="w",
-        )
-        status_lbl.pack(fill="x", padx=14, pady=(0, 4))
-
-        bar = tk.Frame(win, bg=SOLID)
-        bar.pack(fill="x", padx=14, pady=(0, 12))
+        tk.Label(
+            body, text="BIG DOGS  ·  click a craft to open its abilities and procs · click again to close",
+            fg="#f0a830", bg=SOLID, font=("Segoe UI", 9, "bold"), anchor="w",
+        ).pack(fill="x", pady=(0, 4))
+        dog_tree = make_tree(body, 16, expand=True)
         report_cache: dict[str, Any] = {"copy_text": ""}
+
+        def toggle_dog(event: Any) -> str | None:
+            if dog_tree.identify_region(event.x, event.y) == "heading":
+                return None
+            row_id = dog_tree.identify_row(event.y)
+            if not row_id or dog_tree.parent(row_id):
+                return None
+            element = str(dog_tree.identify_element(event.x, event.y) or "")
+            if "indicator" in element:
+                return None
+            dog_tree.item(row_id, open=not bool(dog_tree.item(row_id, "open")))
+            return "break"
+
+        dog_tree.bind("<Button-1>", toggle_dog)
 
         def refresh_view() -> None:
             report = state.postmortem_report()
             report_cache["copy_text"] = report.get("copy_text") or ""
             title_lbl.configure(text=report.get("title") or "Post-mortem")
-            tree.delete(*tree.get_children())
+            open_names = {
+                str(dog_tree.item(iid, "values")[1])
+                for iid in dog_tree.get_children("")
+                if dog_tree.item(iid, "open") and dog_tree.item(iid, "values")
+            }
+            dog_tree.delete(*dog_tree.get_children())
 
             if report.get("empty"):
                 summary_lbl.configure(text=report.get("message") or "")
@@ -1750,10 +1870,24 @@ def run_float_window(state: CombatState, cfg: dict[str, Any], on_close: Callable
             else:
                 top_lbl.configure(text="")
 
-            for row in report.get("rows") or []:
-                rank = int(row["rank"])
+            def row_values(row: dict[str, Any], rank_text: str) -> tuple[Any, ...]:
                 bar_chars = max(1, min(40, int(row.get("bar") or 0))) if row["pct"] > 0 else 0
                 share = ("█" * bar_chars) + ("░" * max(0, 20 - bar_chars))
+                source_dps = float(row.get("dps") or 0)
+                return (
+                    rank_text,
+                    row["name"],
+                    format_dps(float(row["damage"])),
+                    format_dps(source_dps) if source_dps > 0 else "—",
+                    f"{float(row['pct']):.1f}%",
+                    int(row["hits"]),
+                    format_dps(float(row["avg"])),
+                    f"{float(row['crit_pct']):.1f}%",
+                    share,
+                )
+
+            for dog in report.get("big_dogs") or []:
+                rank = int(dog["rank"])
                 tags = ["even" if rank % 2 == 0 else "odd"]
                 if rank == 1:
                     tags.append("top1")
@@ -1761,27 +1895,24 @@ def run_float_window(state: CombatState, cfg: dict[str, Any], on_close: Callable
                     tags.append("top2")
                 elif rank == 3:
                     tags.append("top3")
-                source_dps = float(row.get("dps") or 0)
-                tree.insert(
+                parent = dog_tree.insert(
                     "",
                     "end",
-                    values=(
-                        rank,
-                        row["name"],
-                        format_dps(float(row["damage"])),
-                        format_dps(source_dps) if source_dps > 0 else "—",
-                        f"{float(row['pct']):.1f}%",
-                        int(row["hits"]),
-                        format_dps(float(row["avg"])),
-                        f"{float(row['crit_pct']):.1f}%",
-                        share,
-                    ),
+                    values=row_values(dog, str(rank)),
+                    open=str(dog["name"]) in open_names,
                     tags=tuple(tags),
                 )
+                for child in dog.get("children") or []:
+                    dog_tree.insert(
+                        parent,
+                        "end",
+                        values=row_values(child, ""),
+                        tags=("child",),
+                    )
             status_lbl.configure(
                 text=(
-                    "Ranked most → least · DPS = source ÷ run clock · "
-                    "solo captain only · Copy for Discord / YouTube"
+                    "Click a craft to see where its damage came from · "
+                    "DPS = source ÷ run clock · Copy for Discord / YouTube"
                 )
             )
 
