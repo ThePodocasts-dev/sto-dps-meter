@@ -6,6 +6,8 @@ A small live DPS meter for **Star Trek Online** — built for solo play, carrier
 - Works with any account and any character. No setup, no typing your name in.
 - Free, open source (MIT). Everything stays on your PC.
 
+![Carrier Command Chrome](docs/carrier-command-chrome.png)
+
 ## Download and run (Windows)
 
 1. Download **`STOStreamerMeter.exe`** from the [latest release](../../releases/latest).
@@ -34,16 +36,31 @@ Also set STO to **Borderless Window** (Settings → Graphics). Overlays can't dr
 | **BEST** | Your peak burst DPS this run |
 | **LIVE** | Burst DPS right now (clears when you stop hitting) |
 | **SUSTAINED** | Whole-run DPS — freezes about 20 seconds after your last hit |
-| **TOP** | Your highest damage source (an ability, or `pet · ability`) |
+| **Graph** | DPS over the last 30 seconds |
+| **Damage bars** | Live damage for your ship and each hangar pet, or individual abilities |
 | Footer | Run timer and your captain name |
 
-Buttons: **RESET** wipes the run · **LOG** opens the post-fight breakdown · **FADE** makes it see-through · **LOCK** freezes its position · drag it anywhere · **Esc** quits.
+Buttons: **RESET** saves the current fight and clears the meter · **LOG** opens the fight breakdown · **HISTORY** opens saved fights · **FADE** makes it see-through · **LOCK** freezes its position · **SETTINGS** changes the theme, size, and opacity.
+
+Drag the meter to move it, or drag its bottom-right corner to resize it. Right-click for more options. Close it with the **×** in the top-right corner.
 
 **LOG** starts as **BIG DOGS**: each craft totaled, so a drone ship or hangar pet is one number — its weapons, torpedoes, and procs (including Hellbore) rolled together. Click a craft to open the pieces that made that number. Click again to close. **Copy** pastes the craft totals and the pieces under each one.
 
+## History, comparisons, and fight cards
+
+Finished fights are saved automatically on your PC. In **HISTORY**, you can reopen or rename a fight, compare two builds, and see each captain's personal records.
+
+Choose **Fight card** to save a PNG image or copy it to your clipboard.
+
+![Fight card](docs/fight-card.png)
+
+## Themes
+
+![Available themes](docs/themes.png)
+
 ## Using it in OBS
 
-The meter also serves a page at **http://127.0.0.1:8765/**. In OBS add a **Browser Source** with that URL for a clean overlay that doesn't depend on the floating window. (You can turn the floating window off in `config.json` with `"float_window": false`.)
+The meter also serves a page at **http://127.0.0.1:8765/**. In OBS add a **Browser Source** with that URL for a clean overlay that doesn't depend on the floating window. Add `?scale=1.5` to the address to enlarge the overlay. If you upgraded from an earlier version, refresh the Browser Source in OBS. (You can turn the floating window off in `config.json` with `"float_window": false`.)
 
 ## Settings
 
@@ -68,16 +85,19 @@ The first run creates `config.json` next to the exe. Useful ones:
 ## What it does and doesn't do
 
 - It reads the combat log file STO writes on your own PC (`...\Star Trek Online\Live\logs\GameClient\combatlog_*.log`) and STO's local preferences file to learn which character you're logged in as.
-- It does **not** touch the game's memory, inject anything, send keystrokes to the game, or send anything over the internet. The only network use is the local `127.0.0.1` page for OBS.
+- It does **not** touch the game's memory, inject anything, or send keystrokes to the game.
+- Fight history stays on your PC in the `data` folder next to the meter. OBS uses the local `127.0.0.1` page.
+- At startup, the meter checks GitHub for a newer release. This check sends no combat data and can be turned off in **SETTINGS**. Updates are never installed automatically.
 - Not affiliated with or endorsed by Cryptic Studios, Perfect World or Paramount.
 
 ## Run from source
 
-Needs Windows and [Python 3.10+](https://www.python.org/downloads/) (tick "Add python.exe to PATH"). No extra packages.
+Needs Windows and [Python 3.10+](https://www.python.org/downloads/) (tick "Add python.exe to PATH"). Install the required package as shown below.
 
 ```
-git clone <this repo>
-cd <this repo>
+git clone https://github.com/ThePodocasts-dev/sto-dps-meter.git
+cd sto-dps-meter
+py -3 -m pip install -r requirements.txt
 run.bat
 ```
 

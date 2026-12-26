@@ -20,15 +20,14 @@ from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import urlparse
 
-VERSION = "1.1.0"
-
 if getattr(sys, "frozen", False):
-    # Packaged .exe: config lives next to the exe, overlay page is bundled inside it.
     ROOT = Path(sys.executable).resolve().parent
     WEB = Path(getattr(sys, "_MEIPASS", ROOT)) / "web"
 else:
     ROOT = Path(__file__).resolve().parent
     WEB = ROOT / "web"
+if (ROOT / "vendor").is_dir():
+    sys.path.insert(0, str(ROOT / "vendor"))
 CONFIG_PATH = ROOT / "config.json"
 
 DEFAULT_CONFIG: dict[str, Any] = {
@@ -43,15 +42,15 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "float_x": 40,
     "float_y": 80,
     "auto_combatlog": False,
-    "combatlog_hotkey": "F11",
     "sto_live_path": "",
+    "combatlog_hotkey": "F11",
     "hide_on_transfer": False,
     "transfer_hide_seconds": 12,
     "float_faded": False,
 }
 
 BIND_FILE = ROOT / "combatlog_on.txt"
-EXTRA_LIVE_PATH = ""  # set from config.json "sto_live_path"
+EXTRA_LIVE_PATH = ""
 
 LIVE_CANDIDATES = [
     Path(r"C:\Program Files (x86)\Steam\steamapps\common\Star Trek Online\Star Trek Online\Live"),
@@ -580,9 +579,8 @@ def load_config() -> dict[str, Any]:
     elif not cfg.get("log_path"):
         print(
             "[need] Could not find a combat log yet.\n"
-            "       Log into STO and type  /CombatLog 1  in the game chat, then run again.\n"
-            "       Installed somewhere unusual? Put the folder that contains your\n"
-            "       STO 'Live' folder in config.json as  \"sto_live_path\"."
+            "       Log into STO, type /CombatLog 1, then run again.\n"
+            "       Tip: launcher option -NoAutoRotateLogs"
         )
     return cfg
 
@@ -757,6 +755,15 @@ class CombatState:
         self.hits: deque[tuple[float, float]] = deque()
         self.reset_locked(clear_session=True)
 
+    def _on_before_new_run(self) -> None:
+        pass
+
+    def _on_damage(self, ts: float, now: float, dealt: float, spike: float, label: str) -> None:
+        pass
+
+    def _on_run_end(self) -> None:
+        pass
+
     def _who(self) -> str:
         if self.character_name and self.player_handle:
             return f"{self.character_name}@{self.player_handle}"
@@ -819,6 +826,8 @@ class CombatState:
                 self.frozen_sustained_dps = self.session_damage / elapsed
                 self.frozen_sustained_time = elapsed
                 self.sustained_frozen = True
+        if end_run:
+            self._on_run_end()
         self.damage = 0.0
         self.combat_start = None
         self.combat_end = None
@@ -918,6 +927,7 @@ class CombatState:
                     f"[sustained] Frozen at warp · {format_dps(self.frozen_sustained_dps)} "
                     f"over {format_duration(elapsed)}"
                 )
+            self._on_run_end()
             run_stats = dict(getattr(self, "run_ability_stats", {}) or {})
             fight_stats = dict(getattr(self, "fight_ability_stats", {}) or {})
             run = list(getattr(self, "run_events", []) or [])
@@ -1193,6 +1203,7 @@ class CombatState:
 
             # After a run freeze (idle/dock), first new hit starts a fresh Sustained/Run
             if getattr(self, "sustained_frozen", False):
+                self._on_before_new_run()
                 self.sustained_frozen = False
                 self.frozen_sustained_dps = 0.0
                 self.frozen_sustained_time = 0.0
@@ -1267,6 +1278,7 @@ class CombatState:
             }
             self.run_events.append(ev)
             self.fight_events.append(ev)
+            self._on_damage(ts, now, dealt, spike, source_label)
 
     def tick_idle(self) -> None:
         with self.lock:
@@ -1753,7 +1765,7 @@ def run_float_window(state: CombatState, cfg: dict[str, Any], on_close: Callable
             foreground=[("selected", "#ffffff")],
         )
 
-        # Pin the button row to the bottom first so the table cannot shove Copy off the window.
+        # Pin the button row to the bottom first so the two tables cannot shove Copy off the window.
         bar = tk.Frame(win, bg=SOLID)
         bar.pack(side="bottom", fill="x", padx=14, pady=(0, 12))
 
@@ -1838,7 +1850,6 @@ def run_float_window(state: CombatState, cfg: dict[str, Any], on_close: Callable
                 if dog_tree.item(iid, "open") and dog_tree.item(iid, "values")
             }
             dog_tree.delete(*dog_tree.get_children())
-
             if report.get("empty"):
                 summary_lbl.configure(text=report.get("message") or "")
                 top_lbl.configure(text="")
@@ -1957,6 +1968,7 @@ def run_float_window(state: CombatState, cfg: dict[str, Any], on_close: Callable
         mk_btn(bar, "Refresh", refresh_view)
         mk_btn(bar, "Copy", do_copy, "#9ad0a8")
         mk_btn(bar, "Clear", do_clear, "#c97a7a")
+        mk_btn(bar, "Re-arm CombatLog", do_rearm, "#7ec8d8")
         tk.Button(
             bar, text="Close", command=do_close,
             bg="#1c222c", fg="#f0a830", relief="flat", padx=12, pady=4,
@@ -2097,157 +2109,12 @@ def make_handler(state: CombatState) -> type[BaseHTTPRequestHandler]:
     return Handler
 
 
-def main() -> int:
-    force_prompt = "--prompt" in sys.argv
-    cfg = load_config()
-
-    if not cfg.get("log_path"):
-        # Still bootable — wait for first combat log after /CombatLog 1
-        save_config(cfg)
-        print(f"[wrote] Config → {CONFIG_PATH}")
-
-    character, handle = resolve_local_captain(cfg)
-
-    if force_prompt and sys.stdin.isatty():
-        typed = input(
-            f"Local captain detected as '{character or 'unknown'}'. "
-            "Press Enter to keep, or type character name: "
-        ).strip()
-        if typed:
-            character = typed
-            if cfg.get("log_path"):
-                handle = infer_handle_from_log(cfg["log_path"], character) or handle
-
-    if not character and not handle:
-        print(
-            "[err] Could not detect the logged-in captain.\n"
-            "      Log into STO at least once (so Gameprefs has Login.Character),\n"
-            "      or run with --prompt and type your character name."
-        )
-        return 1
-
-    cfg["player_character"] = character
-    cfg["player_handle"] = handle
-    save_config(cfg)
-
-    log_path = cfg.get("log_path") or ""
-    hotkey = str(cfg.get("combatlog_hotkey", "F11"))
-    cfg["auto_combatlog"] = bool(cfg.get("auto_combatlog", False))
-    cfg["combatlog_hotkey"] = hotkey
-    save_config(cfg)
-
-    if cfg.get("auto_combatlog", False):
-        write_combatlog_bind_file(hotkey)
-
-    if cfg.get("auto_combatlog", False):
-        print("[arm] Defaulting CombatLog ON…")
-        # Brief delay so a just-launched meter doesn't fight the user for focus
-        time.sleep(0.6)
-        arm_combat_log(hotkey)
-    else:
-        COMBATLOG_STATUS.update(
-            armed=False, message="Type /CombatLog 1 in STO chat to start logging"
-        )
-
-    if log_path and not Path(log_path).is_file():
-        print(f"[warn] Log path does not exist yet:\n       {log_path}")
-        print("       Meter will wait after CombatLog arms.")
-    elif not log_path:
-        print("[wait] No combat log file yet — will appear after CombatLog ON + first hit")
-
-    state = CombatState(
-        character_name=character,
-        player_handle=handle,
-        idle_reset_seconds=float(cfg.get("idle_reset_seconds", 20)),
-        spike_window_seconds=float(cfg.get("spike_window_seconds", 5)),
-    )
-    # Always prefer the live newest file (stale config path was a morning brick)
-    log_path = find_log_path() or log_path
-    wait_loops = 0
-    while not log_path and wait_loops < 10:
-        print("[wait] Looking for combat log…")
-        time.sleep(1.5)
-        log_path = find_log_path() or ""
-        wait_loops += 1
-        if log_path:
-            cfg["log_path"] = log_path
-            save_config(cfg)
-
-    if not log_path:
-        print("[wait] No combat log yet — tailer will keep looking after CombatLog ON")
-        log_path = ""
-    else:
-        cfg["log_path"] = log_path
-        save_config(cfg)
-
-    tailer = LogTailer(log_path or (find_log_path() or ""), state)
-    tailer.start()
-
-    # Transfer hide OFF by default — false mid-fight matches were wiping runs
-    hide_secs = float(cfg.get("transfer_hide_seconds", 12))
-    transfer_watch: TransferWatcher | None = None
-    cfg["hide_on_transfer"] = bool(cfg.get("hide_on_transfer", False))
-    if cfg["hide_on_transfer"]:
-        transfer_watch = TransferWatcher(
-            hide_seconds=hide_secs,
-            on_transfer=state.freeze_sustained_for_warp,
-        )
-        transfer_watch.start()
-    save_config(cfg)
-
-    port = int(cfg.get("port", 8765))
-    server = ThreadingHTTPServer(("127.0.0.1", port), make_handler(state))
-    server_thread = threading.Thread(target=server.serve_forever, daemon=True)
-    server_thread.start()
-
-    url = f"http://127.0.0.1:{port}/"
-    window = float(cfg.get("spike_window_seconds", 5))
-    use_float = bool(cfg.get("float_window", True))
-    who = f"{character}@{handle}" if character and handle else (character or f"@{handle}")
-
-    print()
-    print("════════════════════════════════════════")
-    print(f"  STO Streamer Meter · SOLO · v{VERSION}")
-    print(f"  Auto captain: {who}")
-    print("  (from STO Login.Character — any local player)")
-    print("  IMPORTANT: type  /CombatLog 1  in STO chat (once per login)")
-    print(f"  Spike window: {window:.0f}s (your damage only)")
-    print("  Meter stays up through warp (transfer-hide off)")
-    print(f"  OBS URL (optional): {url}")
-    if use_float:
-        print("  Desktop float: ON — drag anywhere on the monitor")
-        print("  IMPORTANT: set STO to Borderless Window")
-        print("  (Exclusive Fullscreen blocks every overlay)")
-        print("  RESET = wipe · LOG = post-fight · FADE = optional glass")
-        print("  LOCK = freeze position · Esc = quit")
-    print("════════════════════════════════════════")
-    print()
-    print("Override character: run with --prompt")
-
-    if cfg.get("open_browser", False):
-        threading.Timer(0.8, lambda: webbrowser.open(url)).start()
-
-    def shutdown() -> None:
-        print("\n[bye] Meter stopped.")
-        tailer.stop()
-        if transfer_watch is not None:
-            transfer_watch.stop()
-        server.shutdown()
-
-    try:
-        if use_float:
-            run_float_window(state, cfg, on_close=shutdown)
-        else:
-            print("Float window disabled. Ctrl+C to stop. OBS can still use the URL.")
-            while True:
-                time.sleep(1)
-    except KeyboardInterrupt:
-        shutdown()
-    return 0
-
 
 if __name__ == "__main__":
+    # Use one shared module instance for the engine and the new interface.
+    sys.modules["meter"] = sys.modules["__main__"]
     try:
+        from chrome_main import main
         code = main()
     except Exception as exc:  # keep the window open so a double-click user can read it
         print(f"\n[err] Unexpected problem: {exc}")

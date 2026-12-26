@@ -8,3 +8,6 @@ combatlog_on.txt
 .env
 *.env.local
 .buildenv/
+
+data/
+vendor/

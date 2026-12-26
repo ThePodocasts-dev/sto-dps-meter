@@ -1,495 +1,212 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>STO Solo DPS</title>
-  <style>
-    :root {
-      --amber: #f0a830;
-      --amber-dim: #c48420;
-      --cyan: #7ec8d8;
-      --ink: rgba(8, 10, 14, 0.72);
-      --line: rgba(240, 168, 48, 0.4);
-      --muted: rgba(220, 230, 240, 0.65);
-      --idle: rgba(220, 230, 240, 0.35);
-      --spike: #ffd56a;
-      --peak: #fff3c4;
-    }
-
-    * { box-sizing: border-box; margin: 0; padding: 0; }
-
-    html, body {
-      background: transparent;
-      overflow: hidden;
-      font-family: "Segoe UI", "Eurostile", "Trebuchet MS", sans-serif;
-      color: #f4f1ea;
-      width: 100%;
-      height: 100%;
-      user-select: none;
-    }
-
-    /* Full transparent stage — drag the chip anywhere inside OBS canvas */
-    .stage {
-      position: fixed;
-      inset: 0;
-      background: transparent;
-    }
-
-    .meter {
-      position: absolute;
-      left: 12px;
-      top: 12px;
-      width: 210px;
-      padding: 8px 10px 7px;
-      border: 1px solid var(--line);
-      border-left: 3px solid var(--amber);
-      background: var(--ink);
-      backdrop-filter: blur(5px);
-      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4);
-      cursor: grab;
-      touch-action: none;
-    }
-
-    .meter.dragging {
-      cursor: grabbing;
-      opacity: 0.95;
-      z-index: 10;
-    }
-
-    .meter.active { border-left-color: var(--spike); }
-    .meter.idle .peak-value,
-    .meter.idle .live-value { color: var(--idle); }
-
-    .drag-bar {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      gap: 6px;
-      margin-bottom: 3px;
-      padding-bottom: 3px;
-      border-bottom: 1px solid rgba(240, 168, 48, 0.12);
-    }
-
-    .drag-hint {
-      font-size: 8px;
-      letter-spacing: 0.14em;
-      text-transform: uppercase;
-      color: var(--amber);
-      font-weight: 700;
-    }
-
-    .lock-btn {
-      border: 1px solid rgba(240, 168, 48, 0.35);
-      background: rgba(0, 0, 0, 0.25);
-      color: var(--muted);
-      font-size: 8px;
-      letter-spacing: 0.08em;
-      text-transform: uppercase;
-      padding: 2px 5px;
-      cursor: pointer;
-      font-family: inherit;
-    }
-
-    .lock-btn.on {
-      color: var(--amber);
-      border-color: var(--amber);
-    }
-
-    .meter.locked { cursor: default; }
-    .meter.locked .drag-hint { color: var(--muted); }
-
-    .top {
-      display: flex;
-      justify-content: space-between;
-      align-items: baseline;
-      gap: 6px;
-      margin-bottom: 2px;
-    }
-
-    .label {
-      font-size: 8px;
-      letter-spacing: 0.16em;
-      text-transform: uppercase;
-      color: var(--amber);
-      font-weight: 700;
-    }
-
-    .status {
-      font-size: 8px;
-      color: var(--muted);
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      max-width: 120px;
-    }
-
-    .peak-block {
-      margin-bottom: 4px;
-      padding-bottom: 5px;
-      border-bottom: 1px solid rgba(240, 168, 48, 0.2);
-    }
-
-    .peak-kicker,
-    .live-kicker {
-      font-size: 7px;
-      letter-spacing: 0.14em;
-      text-transform: uppercase;
-      font-weight: 700;
-      margin-bottom: 1px;
-    }
-
-    .peak-kicker { color: var(--cyan); }
-    .live-kicker { color: var(--amber-dim); }
-
-    .peak-row,
-    .live-row {
-      display: flex;
-      align-items: baseline;
-      gap: 4px;
-      line-height: 1;
-    }
-
-    .peak-value {
-      font-size: 28px;
-      font-weight: 800;
-      letter-spacing: -0.02em;
-      color: var(--peak);
-      font-variant-numeric: tabular-nums;
-      text-shadow: 0 1px 8px rgba(0, 0, 0, 0.5);
-    }
-
-    .peak-unit,
-    .live-unit {
-      font-size: 8px;
-      letter-spacing: 0.1em;
-      text-transform: uppercase;
-      font-weight: 700;
-      color: var(--amber-dim);
-      padding-bottom: 3px;
-    }
-
-    .live-unit { color: var(--muted); padding-bottom: 1px; }
-
-    .meter.new-peak .peak-value {
-      animation: peak-strobe 0.85s ease-in-out 3;
-    }
-
-    .meter.new-peak {
-      border-color: rgba(255, 213, 106, 0.85);
-      box-shadow:
-        0 0 0 1px rgba(255, 213, 106, 0.3),
-        0 0 16px rgba(240, 168, 48, 0.4),
-        0 4px 14px rgba(0, 0, 0, 0.4);
-      animation: frame-strobe 0.85s ease-in-out 3;
-    }
-
-    @keyframes peak-strobe {
-      0%, 100% {
-        color: var(--peak);
-        text-shadow: 0 1px 8px rgba(0, 0, 0, 0.5);
-        transform: scale(1);
-      }
-      30% {
-        color: #fff;
-        text-shadow: 0 0 6px #ffd56a, 0 0 14px #f0a830;
-        transform: scale(1.08);
-      }
-      60% {
-        color: #ffcc55;
-        text-shadow: 0 0 10px #f0a830;
-        transform: scale(1.03);
-      }
-    }
-
-    @keyframes frame-strobe {
-      0%, 100% { border-left-color: var(--spike); }
-      50% { border-left-color: #fff; }
-    }
-
-    .meter.active:not(.new-peak) .peak-value {
-      animation: peak-breathe 2.4s ease-in-out infinite;
-    }
-
-    @keyframes peak-breathe {
-      0%, 100% { opacity: 1; }
-      50% { opacity: 0.8; }
-    }
-
-    .live-block { margin-bottom: 4px; }
-
-    .live-value {
-      font-size: 18px;
-      font-weight: 700;
-      letter-spacing: -0.01em;
-      color: #fff8e8;
-      font-variant-numeric: tabular-nums;
-      text-shadow: 0 1px 6px rgba(0, 0, 0, 0.45);
-    }
-
-    .meter.climbing .live-value { color: var(--spike); }
-
-    .meta {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 4px;
-      border-top: 1px solid rgba(240, 168, 48, 0.15);
-      padding-top: 4px;
-    }
-
-    .stat .k {
-      display: block;
-      font-size: 7px;
-      letter-spacing: 0.12em;
-      text-transform: uppercase;
-      color: var(--cyan);
-      margin-bottom: 1px;
-    }
-
-    .stat .v {
-      font-size: 11px;
-      font-weight: 650;
-      font-variant-numeric: tabular-nums;
-      color: #f4f1ea;
-    }
-
-    .player {
-      margin-top: 4px;
-      font-size: 8px;
-      color: var(--muted);
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-
-    .hint {
-      position: fixed;
-      left: 8px;
-      bottom: 6px;
-      font-size: 10px;
-      color: rgba(255,255,255,0.3);
-      display: none;
-      pointer-events: none;
-    }
-
-    body.show-chrome .hint { display: block; }
-  </style>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Carrier Command · OBS</title>
+<style>
+:root { --accent:#35d7ff; --bg:#090d16; --bg2:#182334; --panel:#111a28; --opacity:.96; }
+* { box-sizing:border-box; margin:0; padding:0; }
+html,body { width:100%; height:100%; overflow:hidden; background:transparent; }
+body { font-family:Bahnschrift,"Segoe UI",sans-serif; color:#f4f7fb; }
+.meter {
+ position:absolute; left:12px; top:12px; width:400px; padding:12px;
+ border:3px solid; border-image:linear-gradient(135deg,#f4f7fb,#697586 22%,#303a49 42%,#e5ebf2 55%,#596575 78%,#d5dde7) 1;
+ background:linear-gradient(160deg,color-mix(in srgb,var(--bg2) calc(var(--opacity)*100%),transparent),color-mix(in srgb,var(--bg) calc(var(--opacity)*100%),transparent) 35%,color-mix(in srgb,var(--bg2) calc(var(--opacity)*100%),transparent));
+ box-shadow:0 8px 28px #0008, inset 0 1px #ffffff30;
+ overflow:hidden; transform-origin:top left;
+}
+.meter::before,.meter::after { content:""; position:absolute; width:18px; height:18px; pointer-events:none; border-color:var(--accent); border-style:solid; }
+.meter::before { left:4px; top:4px; border-width:2px 0 0 2px; }
+.meter::after { right:4px; bottom:4px; border-width:0 2px 2px 0; }
+header { display:flex; align-items:center; gap:8px; margin-bottom:11px; }
+.logo { width:19px; height:21px; fill:#e5edf6; filter:drop-shadow(0 0 5px var(--accent)); }
+h1,.chrome {
+ background:linear-gradient(180deg,#fff 0%,#e0e7f0 42%,#8794a6 53%,#f5f8fc 65%,#b8c4d3 100%);
+ -webkit-background-clip:text; background-clip:text; color:transparent;
+}
+h1 { font-size:21px; line-height:1.1; letter-spacing:.6px; font-weight:700; filter:drop-shadow(0 0 7px color-mix(in srgb,var(--accent) 45%,transparent)); }
+.status { margin-left:auto; font-size:10px; font-weight:700; letter-spacing:.8px; color:#a6b3c3; }
+.meter.active .status { color:var(--accent); }
+.stats { display:grid; grid-template-columns:1.15fr 1fr; padding:11px 12px; border:1px solid color-mix(in srgb,var(--accent) 28%,transparent); border-radius:5px; background:linear-gradient(100deg,color-mix(in srgb,var(--accent) 12%,var(--panel)),var(--panel)); }
+.k { font-size:11px; font-weight:700; letter-spacing:.7px; color:#aebccc; }
+.live .k { color:var(--accent); }
+.live strong { display:block; font-size:49px; line-height:1.1; margin-top:5px; filter:drop-shadow(0 0 9px color-mix(in srgb,var(--accent) 55%,transparent)); font-variant-numeric:tabular-nums; }
+.side { border-left:1px solid #ffffff20; padding-left:13px; display:flex; flex-direction:column; justify-content:space-between; }
+.pair { display:flex; justify-content:space-between; align-items:center; gap:6px; }
+.pair b { font-size:22px; font-variant-numeric:tabular-nums; }
+.sust { display:flex; flex-direction:column; border-top:1px solid #ffffff15; padding-top:5px; }
+.sust b { align-self:flex-end; color:var(--accent); font-size:28px; line-height:1.1; font-variant-numeric:tabular-nums; }
+.graph { position:relative; margin-top:8px; height:66px; border:1px solid #ffffff12; border-radius:5px; background:#00000025; overflow:hidden; }
+.graph-label { position:absolute; top:5px; left:8px; right:8px; display:flex; justify-content:space-between; font-size:10px; color:#9eacbd; font-weight:700; }
+canvas { position:absolute; inset:18px 6px 4px; width:calc(100% - 12px); height:42px; }
+.section { display:flex; justify-content:space-between; margin:10px 1px 5px; font-size:11px; font-weight:700; color:#c4ceda; letter-spacing:.5px; }
+.bars { position:relative; }
+.bar { position:relative; height:25px; margin-bottom:4px; border-radius:3px; background:var(--panel); overflow:hidden; display:flex; align-items:center; gap:7px; padding:0 8px 0 10px; font-size:13px; border-left:3px solid var(--c); transition:transform .25s ease; }
+.bar .fill { position:absolute; inset:0 auto 0 0; width:0; background:linear-gradient(90deg,color-mix(in srgb,var(--c) 48%,var(--panel)),color-mix(in srgb,var(--c) 25%,var(--panel))); transition:width .25s ease; }
+.bar span { position:relative; z-index:1; }
+.rank { color:var(--c); font-weight:700; width:10px; flex:none; }
+.name { flex:1; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.value { font-weight:700; font-variant-numeric:tabular-nums; white-space:nowrap; }
+.waiting { min-height:100px; display:flex; flex-direction:column; justify-content:center; align-items:center; gap:7px; background:var(--panel); border-radius:4px; font-size:14px; text-align:center; padding:10px; }
+.waiting b { color:var(--accent); }
+footer { border-top:1px solid #ffffff20; margin-top:8px; padding-top:8px; display:grid; grid-template-columns:1fr auto; gap:5px; font-size:12px; font-weight:700; }
+.player { color:#a6b3c3; font-weight:400; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.record { color:#ffd98a; }
+.hidden { display:none!important; }
+.meter.shimmer::before { animation:shimmer .9s ease-out 1; }
+.meter.shimmer header::after { content:""; position:absolute; top:0; left:0; width:35%; height:40px; background:linear-gradient(100deg,transparent,#ffffff30,transparent); animation:sweep .9s ease-out 1; pointer-events:none; }
+@keyframes sweep { from { transform:translateX(-120%); } to { transform:translateX(320%); } }
+@keyframes shimmer { 50% { border-color:#fff; box-shadow:0 0 8px var(--accent); } }
+@media (prefers-reduced-motion:reduce) { .meter *, .meter { animation:none!important; transition:none!important; } }
+</style>
 </head>
 <body>
-  <div class="stage" id="stage">
-    <div class="meter idle" id="meter">
-      <div class="drag-bar">
-        <div class="drag-hint" id="dragHint">Drag me</div>
-        <button type="button" class="lock-btn" id="lockBtn" title="Lock position">Lock</button>
-      </div>
-
-      <div class="top">
-        <div class="label">Solo</div>
-        <div class="status" id="status">waiting…</div>
-      </div>
-
-      <div class="peak-block">
-        <div class="peak-kicker">Best</div>
-        <div class="peak-row">
-          <div class="peak-value" id="peak">—</div>
-          <div class="peak-unit">dps</div>
-        </div>
-      </div>
-
-    <div class="live-block">
-      <div class="live-kicker">Live · 5s</div>
-      <div class="live-row">
-        <div class="live-value" id="dps">—</div>
-        <div class="live-unit">now</div>
-      </div>
-    </div>
-
-    <div class="live-block">
-      <div class="live-kicker">Sustained</div>
-      <div class="live-row">
-        <div class="live-value" id="sustained" style="font-size:18px;color:#d8ffe3">—</div>
-      </div>
-    </div>
-
-    <div class="live-block">
-      <div class="live-kicker">Top</div>
-      <div class="live-row">
-        <div class="live-value" id="top" style="font-size:12px">—</div>
-      </div>
-    </div>
-
-    <div class="meta">
-      <div class="stat">
-        <span class="k">Run</span>
-        <span class="v" id="runtime">0:00</span>
-      </div>
-      <div class="stat">
-        <span class="k">Fight</span>
-        <span class="v" id="fight">—</span>
-      </div>
-    </div>
-      <div class="player" id="player"></div>
-    </div>
+<div class="meter" id="meter">
+ <header>
+  <svg class="logo" viewBox="0 0 24 26" aria-hidden="true"><path d="M12 0 24 22 12 17 0 22Z"/></svg>
+  <h1>CARRIER COMMAND</h1><div class="status" id="status">STANDBY</div>
+ </header>
+ <section class="stats">
+  <div class="live"><div class="k" id="liveLabel">LIVE DPS · 5S</div><strong class="chrome" id="live">—</strong></div>
+  <div class="side">
+   <div class="pair"><span class="k">BEST</span><b id="best">—</b></div>
+   <div class="sust"><span class="k">SUSTAINED</span><b id="sustained">—</b></div>
   </div>
-  <div class="hint">OBS: set Browser to your canvas size (e.g. 1920×1080), then drag the box. Lock when placed.</div>
+ </section>
+ <section class="graph" id="graph"><div class="graph-label"><span>DPS · LAST 30 SECONDS</span><span id="graphPeak"></span></div><canvas id="canvas"></canvas></section>
+ <div class="section"><span id="groupLabel">DAMAGE BY CRAFT</span><span>DPS &nbsp; SHARE</span></div>
+ <section class="bars" id="bars"></section>
+ <footer>
+  <span id="run">RUN 0:00</span><span id="total">TOTAL —</span>
+  <span class="player" id="player"></span><span class="record" id="record">RECORD —</span>
+ </footer>
+</div>
+<script>
+const $ = id => document.getElementById(id);
+const params = new URLSearchParams(location.search);
+const meter = $("meter");
+let lastPeak = 0, lastShimmer = 0, shimmerTimer = null;
+const nodes = new Map();
 
-  <script>
-    const meter = document.getElementById("meter");
-    const stage = document.getElementById("stage");
-    const lockBtn = document.getElementById("lockBtn");
-    const dragHint = document.getElementById("dragHint");
-    const el = (id) => document.getElementById(id);
+function fmt(v) {
+ v = Number(v) || 0;
+ if (v >= 1e6) return (v/1e6).toFixed(2)+"M";
+ if (v >= 1e4) return (v/1e3).toFixed(1)+"K";
+ if (v >= 1e3) return (v/1e3).toFixed(2)+"K";
+ return v.toFixed(0);
+}
+function setText(id, value) { $(id).textContent = value == null || value === "" ? "—" : String(value); }
 
-    const POS_KEY = "stoMeterPos";
-    const LOCK_KEY = "stoMeterLocked";
+function drawGraph(values, accent) {
+ const c = $("canvas"), rect = c.getBoundingClientRect();
+ const scale = Number(params.get("scale")) || 1;
+ const w = Math.max(1, c.clientWidth), h = Math.max(1, c.clientHeight);
+ const dpr = window.devicePixelRatio || 1;
+ c.width = Math.round(w*dpr); c.height = Math.round(h*dpr);
+ const ctx = c.getContext("2d");
+ ctx.scale(dpr,dpr);
+ ctx.strokeStyle = "#ffffff12"; ctx.lineWidth = 1;
+ for (let i=0;i<3;i++) { const y=1+(h-2)*i/2; ctx.beginPath(); ctx.moveTo(0,y); ctx.lineTo(w,y); ctx.stroke(); }
+ let vals = (values || []).map(v => Math.max(0,Number(v)||0));
+ const peak = vals.length ? Math.max(...vals) : 0;
+ $("graphPeak").textContent = peak ? fmt(peak) : "";
+ $("graphPeak").style.color = accent;
+ if (!vals.length) return;
+ if (vals.length === 1) vals = [0,vals[0]];
+ const pts = vals.map((v,i) => [2+(w-4)*i/(vals.length-1), h-2-(h-4)*(peak ? v/peak : 0)]);
+ ctx.beginPath(); pts.forEach((p,i) => i ? ctx.lineTo(...p) : ctx.moveTo(...p));
+ ctx.strokeStyle=accent; ctx.lineWidth=2; ctx.shadowColor=accent; ctx.shadowBlur=6; ctx.stroke();
+ ctx.shadowBlur=0; ctx.lineTo(pts[pts.length-1][0],h); ctx.lineTo(pts[0][0],h); ctx.closePath();
+ const g=ctx.createLinearGradient(0,0,0,h); g.addColorStop(0,accent+"55"); g.addColorStop(1,accent+"00");
+ ctx.fillStyle=g; ctx.fill();
+}
 
-    let bestSeen = 0;
-    let lastLive = 0;
-    let strobeTimer = null;
-    let locked = localStorage.getItem(LOCK_KEY) === "1";
-    let dragging = false;
-    let dragOffsetX = 0;
-    let dragOffsetY = 0;
+function renderBars(data, accent) {
+ const a=data.appearance || {};
+ const count=Math.max(3,Math.min(5,Number(a.bar_count)||5));
+ const grouped=a.group_sources !== false;
+ const rows=(grouped ? data.dogs : data.abilities) || [];
+ $("groupLabel").textContent=grouped ? "DAMAGE BY CRAFT" : "DAMAGE BY ABILITY";
+ const box=$("bars");
+ if (!rows.length) {
+   nodes.clear(); box.replaceChildren();
+   const empty=document.createElement("div"); empty.className="waiting";
+   empty.style.minHeight=(count*29-4)+"px";
+   const first=document.createElement("span"), second=document.createElement("b");
+   first.textContent=data.received_any ? "Ready for the next fight" : "Waiting for combat";
+   second.textContent=data.received_any ? "" : "Type /CombatLog 1 in STO chat";
+   empty.append(first,second); box.append(empty); return;
+ }
+ const old=new Map();
+ for (const [key,node] of nodes) old.set(key,node.getBoundingClientRect().top);
+ const wanted=rows.slice(0,count);
+ const keys=new Set(wanted.map(r=>r.name));
+ for (const [key,node] of nodes) if (!keys.has(key)) { node.remove(); nodes.delete(key); }
+ const waiting=box.querySelector(".waiting"); if (waiting) waiting.remove();
+ wanted.forEach((r,i) => {
+   let node=nodes.get(r.name);
+   if (!node) {
+     node=document.createElement("div"); node.className="bar";
+     const fill=document.createElement("div"); fill.className="fill";
+     const rank=document.createElement("span"); rank.className="rank";
+     const name=document.createElement("span"); name.className="name";
+     const value=document.createElement("span"); value.className="value";
+     node.append(fill,rank,name,value); nodes.set(r.name,node);
+   }
+   node.style.setProperty("--c",r.color || accent);
+   node.querySelector(".fill").style.width=Math.max(0,Math.min(100,Number(r.pct)||0))+"%";
+   node.querySelector(".rank").textContent=String(i+1);
+   node.querySelector(".name").textContent=r.name;
+   node.querySelector(".value").textContent=fmt(r.dps)+"   "+Math.round(Number(r.pct)||0)+"%";
+   if (box.children[i] !== node) box.insertBefore(node,box.children[i] || null);
+ });
+ for (const [key,node] of nodes) {
+   if (!old.has(key)) continue;
+   const delta=old.get(key)-node.getBoundingClientRect().top;
+   if (Math.abs(delta)>1 && node.animate) node.animate([{transform:`translateY(${delta}px)`},{transform:"translateY(0)"}],{duration:250,easing:"ease-out"});
+ }
+}
 
-    function clamp(n, min, max) {
-      return Math.max(min, Math.min(max, n));
-    }
-
-    function applyPos(x, y) {
-      const maxX = Math.max(0, window.innerWidth - meter.offsetWidth);
-      const maxY = Math.max(0, window.innerHeight - meter.offsetHeight);
-      const left = clamp(x, 0, maxX);
-      const top = clamp(y, 0, maxY);
-      meter.style.left = left + "px";
-      meter.style.top = top + "px";
-      return { left, top };
-    }
-
-    function savePos() {
-      const left = parseFloat(meter.style.left) || 0;
-      const top = parseFloat(meter.style.top) || 0;
-      localStorage.setItem(POS_KEY, JSON.stringify({ left, top }));
-    }
-
-    function restorePos() {
-      try {
-        const raw = localStorage.getItem(POS_KEY);
-        if (!raw) return;
-        const { left, top } = JSON.parse(raw);
-        applyPos(left, top);
-      } catch (_) {}
-    }
-
-    function setLocked(next) {
-      locked = next;
-      meter.classList.toggle("locked", locked);
-      lockBtn.classList.toggle("on", locked);
-      lockBtn.textContent = locked ? "Locked" : "Lock";
-      dragHint.textContent = locked ? "Locked" : "Drag me";
-      localStorage.setItem(LOCK_KEY, locked ? "1" : "0");
-    }
-
-    lockBtn.addEventListener("click", (e) => {
-      e.stopPropagation();
-      setLocked(!locked);
-    });
-
-    meter.addEventListener("pointerdown", (e) => {
-      if (locked) return;
-      if (e.target === lockBtn || lockBtn.contains(e.target)) return;
-      dragging = true;
-      meter.classList.add("dragging");
-      meter.setPointerCapture(e.pointerId);
-      const rect = meter.getBoundingClientRect();
-      dragOffsetX = e.clientX - rect.left;
-      dragOffsetY = e.clientY - rect.top;
-    });
-
-    meter.addEventListener("pointermove", (e) => {
-      if (!dragging) return;
-      applyPos(e.clientX - dragOffsetX, e.clientY - dragOffsetY);
-    });
-
-    function endDrag(e) {
-      if (!dragging) return;
-      dragging = false;
-      meter.classList.remove("dragging");
-      try { meter.releasePointerCapture(e.pointerId); } catch (_) {}
-      savePos();
-    }
-
-    meter.addEventListener("pointerup", endDrag);
-    meter.addEventListener("pointercancel", endDrag);
-
-    window.addEventListener("resize", () => {
-      const left = parseFloat(meter.style.left) || 0;
-      const top = parseFloat(meter.style.top) || 0;
-      applyPos(left, top);
-      savePos();
-    });
-
-    function celebratePeak() {
-      meter.classList.remove("new-peak");
-      void meter.offsetWidth;
-      meter.classList.add("new-peak");
-      clearTimeout(strobeTimer);
-      strobeTimer = setTimeout(() => meter.classList.remove("new-peak"), 2600);
-    }
-
-    async function poll() {
-      try {
-        const res = await fetch("/api/stats", { cache: "no-store" });
-        const data = await res.json();
-        const peak = Number(data.peak_dps) || 0;
-        const live = Number(data.dps) || 0;
-
-        el("peak").textContent = data.peak_text;
-        el("dps").textContent = data.dps_text;
-        el("sustained").textContent = data.sustained_text || "—";
-        el("fight").textContent = data.fight_text;
-        el("runtime").textContent = data.sustained_time_text || "0:00";
-        const topName = data.top_ability_text || "—";
-        const topDmg = data.top_ability_dmg_text || "";
-        el("top").textContent = topName === "—" ? "—" : `${topName} · ${topDmg}`;
-        el("status").textContent = data.active ? "in combat" : "waiting…";
-        el("player").textContent = data.player || "";
-        if (data.spike_window) {
-          document.querySelector(".live-kicker").textContent =
-            `Live · ${Math.round(data.spike_window)}s`;
-        }
-
-        meter.classList.toggle("active", !!data.active);
-        meter.classList.toggle("idle", !data.active);
-        meter.classList.toggle("climbing", data.active && live > lastLive + 2500);
-
-        if (data.active && peak > 0 && peak > bestSeen + 1) {
-          bestSeen = peak;
-          celebratePeak();
-        }
-        if (!data.active && peak === 0) bestSeen = 0;
-
-        lastLive = live;
-      } catch (_) {
-        el("status").textContent = "offline";
-        meter.classList.add("idle");
-        meter.classList.remove("active", "new-peak", "climbing");
-      }
-    }
-
-    document.addEventListener("keydown", async (e) => {
-      if (e.key === "r" || e.key === "R") {
-        bestSeen = 0;
-        await fetch("/api/reset", { method: "POST" });
-        poll();
-      }
-      if (e.key === "l" || e.key === "L") setLocked(!locked);
-    });
-
-    if (!window.obsstudio) document.body.classList.add("show-chrome");
-    restorePos();
-    setLocked(locked);
-    poll();
-    setInterval(poll, 200);
-  </script>
+function render(data) {
+ const t=data.theme || {};
+ const accent=t.accent || "#35d7ff";
+ document.documentElement.style.setProperty("--accent",accent);
+ document.documentElement.style.setProperty("--bg",t.bg || "#090d16");
+ document.documentElement.style.setProperty("--bg2",t.bg2 || "#182334");
+ document.documentElement.style.setProperty("--panel",t.panel || "#111a28");
+ const a=data.appearance || {};
+ document.documentElement.style.setProperty("--opacity",String(a.opacity ?? .96));
+ meter.classList.toggle("active",!!data.active);
+ $("status").textContent=data.active ? "IN COMBAT" : data.sustained_frozen ? "RUN ENDED" : "STANDBY";
+ setText("live",data.dps_text); setText("best",data.peak_text); setText("sustained",data.sustained_text);
+ $("liveLabel").textContent="LIVE DPS · "+Math.round(Number(data.spike_window)||5)+"S";
+ $("graph").classList.toggle("hidden",a.show_graph === false);
+ if (a.show_graph !== false) drawGraph(data.graph,accent);
+ renderBars(data,accent);
+ $("run").textContent="RUN "+(data.sustained_time_text || "0:00");
+ $("total").textContent="TOTAL "+(data.session_damage ? fmt(data.session_damage) : "—");
+ $("player").textContent=data.player || "";
+ $("record").textContent="RECORD "+(data.record && data.record.sustained ? fmt(data.record.sustained) : "—");
+ const scale=Math.max(.5,Math.min(3,Number(params.get("scale")) || 1));
+ meter.style.transform=`scale(${scale})`;
+ const peak=Number(data.peak_dps)||0, now=Date.now();
+ if (peak > lastPeak+1 && now-lastShimmer>4000) {
+   lastShimmer=now; meter.classList.remove("shimmer"); void meter.offsetWidth; meter.classList.add("shimmer");
+   clearTimeout(shimmerTimer); shimmerTimer=setTimeout(()=>meter.classList.remove("shimmer"),950);
+ }
+ lastPeak=peak;
+}
+async function poll() {
+ try {
+   const res=await fetch("/api/stats",{cache:"no-store"});
+   if (!res.ok) throw new Error("offline");
+   render(await res.json());
+ } catch (_) {
+   $("status").textContent="OFFLINE"; meter.classList.remove("active");
+ }
+}
+poll(); setInterval(poll,200);
+</script>
 </body>
 </html>
